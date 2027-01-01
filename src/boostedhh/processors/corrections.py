@@ -12,11 +12,11 @@ Authors: Raghav Kansal, Cristina Suarez
 from __future__ import annotations
 
 import gzip
+import json
 import pathlib
 import pickle
 import random
-import sys
-import json
+import re
 
 import awkward as ak
 import correctionlib
@@ -27,8 +27,8 @@ from coffea.nanoevents.methods import vector
 from coffea.nanoevents.methods.base import NanoEventsArray
 from coffea.nanoevents.methods.nanoaod import FatJetArray, JetArray
 
+from .MuonScaRe import pt_resol, pt_resol_var, pt_scale, pt_scale_var
 from .utils import pad_val
-
 
 ak.behavior.update(vector.behavior)
 package_path = str(pathlib.Path(__file__).parent.parent.resolve())
@@ -61,6 +61,7 @@ pog_jsons = {
     "tau": ["TAU", "tau.json.gz"],
 }
 
+
 # compatibility with old correctionlib:
 # convert string infinity edges to floating-point infinity
 def _replace_inf(obj):
@@ -74,24 +75,21 @@ def _replace_inf(obj):
         return float("-inf")
     return obj
 
+
 def _get_category_value(node, key):
     if node["nodetype"] == "transform":
         transformed_key = next(
-            item["value"]
-            for item in node["rule"]["content"]
-            if item["key"] == key
+            item["value"] for item in node["rule"]["content"] if item["key"] == key
         )
         node = node["content"]
         key = transformed_key
 
-    return next(
-        item["value"]
-        for item in node["content"]
-        if item["key"] == key
-    )
+    return next(item["value"] for item in node["content"] if item["key"] == key)
+
 
 def get_UL_year(year: str) -> str:
     return f"{year}_UL"
+
 
 # jin-start
 def get_pog_json_update(obj: str, year: str) -> str:
@@ -114,7 +112,10 @@ def get_pog_json_update(obj: str, year: str) -> str:
         return f"{pog_correction_path_update}/{pog_json[0]}/{year}/latest/puWeights_CDEFGHI.json.gz"
     return f"{pog_correction_path_update}/{pog_json[0]}/{year}/latest/{pog_json[1]}"
 
-def add_pileup_weight_update(weights: Weights, year: str, nPU: np.ndarray, dataset: str | None = None):
+
+def add_pileup_weight_update(
+    weights: Weights, year: str, nPU: np.ndarray, dataset: str | None = None
+):
     # clip nPU from 0 to 100
     nPU = np.clip(nPU, 0, 99)
     # print(list(nPU))
@@ -146,7 +147,7 @@ def add_pileup_weight_update(weights: Weights, year: str, nPU: np.ndarray, datas
 
         # https://cms-analysis-corrections.docs.cern.ch/corrections_era/
         values = {}
-        
+
         cset = correctionlib.CorrectionSet.from_file(get_pog_json_update("pileup", year))
         corr = {
             "2018": "Collisions18_UltraLegacy_goldenJSON",
@@ -196,9 +197,7 @@ def get_tau_tes(taus, year: str, isData: bool = False, wp: str = "Medium", wp_VS
         if correction["name"] == "tau_energy_scale"
     ]
 
-    cset = correctionlib.CorrectionSet.from_string(
-        json.dumps(payload)
-    )
+    cset = correctionlib.CorrectionSet.from_string(json.dumps(payload))
 
     corr = cset["tau_energy_scale"]
 
@@ -225,21 +224,12 @@ def get_tau_tes(taus, year: str, isData: bool = False, wp: str = "Medium", wp_VS
 
         # Genuine hadronic tau:
         # TES is defined for DM = 0, 1, 10, 11
-        genuine_tau = (
-            (genmatch == 5)
-            & np.isin(dm, [0, 1, 10, 11])
-        )
+        genuine_tau = (genmatch == 5) & np.isin(dm, [0, 1, 10, 11])
 
         # Electron -> tau fake
-        if year == "2024":
-            electron_fake_dms = [0, 1, 10, 11]
-        else:
-            electron_fake_dms = [0, 1, 2, 10, 11]
+        electron_fake_dms = [0, 1, 10, 11] if year == "2024" else [0, 1, 2, 10, 11]
 
-        electron_fake = (
-            np.isin(genmatch, [1, 3])
-            & np.isin(dm, electron_fake_dms)
-        )
+        electron_fake = np.isin(genmatch, [1, 3]) & np.isin(dm, electron_fake_dms)
 
         # Muon -> tau fake:
         # correction does not depend on decay mode
@@ -261,7 +251,6 @@ def get_tau_tes(taus, year: str, isData: bool = False, wp: str = "Medium", wp_VS
             )
 
         return ak.unflatten(tes_flat, counts)
-
 
     tes_nom = evaluate_tes("nom")
     tes_up = evaluate_tes("up")
@@ -296,7 +285,8 @@ def get_tau_tes(taus, year: str, isData: bool = False, wp: str = "Medium", wp_VS
 
     return taus_corrected, tes_shifted_vars
 
-def get_tau_vsjet_sf(taus, year: str, wp: str = "Medium", wp_VSe: str = "VVLoose", flag: str = "pt"):
+
+def get_tau_vsjet_sf(taus, year: str, wp: str = "Medium", wp_VSe: str = "VVLoose"):
     """
     Get DeepTau2018v2p5VSjet scale factors for selected taus.
 
@@ -318,9 +308,7 @@ def get_tau_vsjet_sf(taus, year: str, wp: str = "Medium", wp_VSe: str = "VVLoose
         if correction["name"] == "DeepTau2018v2p5VSjet"
     ]
 
-    cset = correctionlib.CorrectionSet.from_string(
-        json.dumps(payload)
-    )
+    cset = correctionlib.CorrectionSet.from_string(json.dumps(payload))
 
     corr = cset["DeepTau2018v2p5VSjet"]
 
@@ -345,10 +333,7 @@ def get_tau_vsjet_sf(taus, year: str, wp: str = "Medium", wp_VSe: str = "VVLoose
         # VSjet SF applies to genuine taus only.
         sf_flat = np.ones(len(pt), dtype=float)
 
-        valid = (
-            (genmatch == 5)
-            & np.isin(dm, [0, 1, 10, 11])
-        )
+        valid = (genmatch == 5) & np.isin(dm, [0, 1, 10, 11])
 
         low_pt = valid & (pt < 140.0)
         high_pt = valid & (pt >= 140.0)
@@ -383,6 +368,7 @@ def get_tau_vsjet_sf(taus, year: str, wp: str = "Medium", wp_VSe: str = "VVLoose
         "down": evaluate_sf("down"),
     }
 
+
 def get_tau_trigger_sf(taus, year: str, trigtype: str, wp: str = "Medium", corrtype: str = "sf"):
     """Get per-tau tau-trigger nominal/up/down corrections."""
 
@@ -394,7 +380,9 @@ def get_tau_trigger_sf(taus, year: str, trigtype: str, wp: str = "Medium", corrt
     with gzip.open(path, "rt") as f:
         payload = json.load(f)
 
-    payload["corrections"] = [correction for correction in payload["corrections"] if correction["name"] == "tau_trigger"]
+    payload["corrections"] = [
+        correction for correction in payload["corrections"] if correction["name"] == "tau_trigger"
+    ]
 
     node = payload["corrections"][0]["data"]
     for key in [trigtype, corrtype, wp, -1, "nom"]:
@@ -425,22 +413,24 @@ def get_tau_trigger_sf(taus, year: str, trigtype: str, wp: str = "Medium", corrt
     return {"nom": evaluate_sf("nom"), "up": evaluate_sf("up"), "down": evaluate_sf("down")}
 
 
-from .MuonScaRe import pt_scale, pt_resol, pt_scale_var, pt_resol_var
-
 def get_muon_scale_smearing(events, muons, year, isData):
     cset = correctionlib.CorrectionSet.from_file(get_pog_json_update("muon_scale", year))
 
-    pt_scaled = pt_scale(
-        isData, muons.pt, muons.eta, muons.phi, muons.charge, cset, nested=True
-    )
+    pt_scaled = pt_scale(isData, muons.pt, muons.eta, muons.phi, muons.charge, cset, nested=True)
 
     if isData:
         pt_nom = pt_scaled
         muon_shifted_vars = {"pt": {"": pt_nom}}
     else:
         pt_nom = pt_resol(
-            pt_scaled, muons.eta, muons.phi, muons.nTrackerLayers,
-            events.event, events.luminosityBlock, cset, nested=True,
+            pt_scaled,
+            muons.eta,
+            muons.phi,
+            muons.nTrackerLayers,
+            events.event,
+            events.luminosityBlock,
+            cset,
+            nested=True,
         )
 
         muon_shifted_vars = {
@@ -452,9 +442,7 @@ def get_muon_scale_smearing(events, muons, year, isData):
                 "MuonScale_down": pt_scale_var(
                     pt_nom, muons.eta, muons.phi, muons.charge, "dn", cset, nested=True
                 ),
-                "MuonReso_up": pt_resol_var(
-                    pt_scaled, pt_nom, muons.eta, "up", cset, nested=True
-                ),
+                "MuonReso_up": pt_resol_var(pt_scaled, pt_nom, muons.eta, "up", cset, nested=True),
                 "MuonReso_down": pt_resol_var(
                     pt_scaled, pt_nom, muons.eta, "dn", cset, nested=True
                 ),
@@ -463,6 +451,7 @@ def get_muon_scale_smearing(events, muons, year, isData):
 
     muons_corrected = ak.with_field(muons, pt_nom, "pt")
     return muons_corrected, muon_shifted_vars
+
 
 def get_muon_id_sfs(muons, year):
     """
@@ -475,7 +464,8 @@ def get_muon_id_sfs(muons, year):
         payload = json.load(f)
 
     payload["corrections"] = [
-        correction for correction in payload["corrections"]
+        correction
+        for correction in payload["corrections"]
         if correction["name"] == "NUM_TightID_DEN_TrackerMuons"
     ]
 
@@ -511,6 +501,7 @@ def get_muon_id_sfs(muons, year):
         "down": evaluate_sf("down"),
     }
 
+
 def get_muon_trigger_sfs(muons, year):
 
     path = get_pog_json_update("muon", year)
@@ -519,7 +510,8 @@ def get_muon_trigger_sfs(muons, year):
         payload = json.load(f)
 
     triggers = [
-        correction for correction in payload["corrections"]
+        correction
+        for correction in payload["corrections"]
         if "_DEN_CutBasedId" in correction["name"]
     ]
     payload["corrections"] = triggers
@@ -547,7 +539,7 @@ def get_muon_trigger_sfs(muons, year):
         pt_min = trigger["data"]["content"][0]["edges"][0]
         valid = (eta >= eta_min) & (eta < eta_max) & (pt >= pt_min)
 
-        def evaluate_sf(variation):
+        def evaluate_sf(variation, corr=corr, valid=valid):
             sf = np.ones_like(pt, dtype=float)
             sf[valid] = corr.evaluate(eta[valid], pt[valid], variation_map[variation])
             return ak.unflatten(sf, counts)
@@ -559,7 +551,8 @@ def get_muon_trigger_sfs(muons, year):
         }
 
     return output
-        
+
+
 def get_electron_scale_smearing(events, electrons, year, isData):
     """
     Apply Run-3 electron energy scale / smearing corrections.
@@ -636,8 +629,16 @@ def get_electron_scale_smearing(events, electrons, year, isData):
 
     return electrons_corrected, electron_shifted_vars
 
+
 def get_electron_sf_era(year):
-    return {"2022": "2022Re-recoBCD", "2022EE": "2022Re-recoE+PromptFG", "2023": "2023PromptC", "2023BPix": "2023PromptD", "2024": "2024Prompt"}[year]
+    return {
+        "2022": "2022Re-recoBCD",
+        "2022EE": "2022Re-recoE+PromptFG",
+        "2023": "2023PromptC",
+        "2023BPix": "2023PromptD",
+        "2024": "2024Prompt",
+    }[year]
+
 
 def get_electron_reco_sfs(electrons, year):
 
@@ -670,13 +671,18 @@ def get_electron_reco_sfs(electrons, year):
             if np.any(valid):
                 # sf[valid] = corr.evaluate(era, variation_map[variation], wp, eta[valid], pt[valid])
                 if year in ("2023", "2023BPix"):
-                    sf[valid] = corr.evaluate(era, variation_map[variation], wp, eta[valid], pt[valid], phi[valid])
+                    sf[valid] = corr.evaluate(
+                        era, variation_map[variation], wp, eta[valid], pt[valid], phi[valid]
+                    )
                 else:
-                    sf[valid] = corr.evaluate(era, variation_map[variation], wp, eta[valid], pt[valid])
+                    sf[valid] = corr.evaluate(
+                        era, variation_map[variation], wp, eta[valid], pt[valid]
+                    )
 
         return ak.unflatten(sf, counts)
 
     return {"nom": evaluate_sf("nom"), "up": evaluate_sf("up"), "down": evaluate_sf("down")}
+
 
 def get_electron_id_sfs(electrons, year, wp="wp90noiso"):
 
@@ -703,13 +709,16 @@ def get_electron_id_sfs(electrons, year, wp="wp90noiso"):
         if np.any(valid):
             # sf[valid] = corr.evaluate(era, variation_map[variation], wp, eta[valid], pt[valid])
             if year in ("2023", "2023BPix"):
-                sf[valid] = corr.evaluate(era, variation_map[variation], wp, eta[valid], pt[valid], phi[valid])
+                sf[valid] = corr.evaluate(
+                    era, variation_map[variation], wp, eta[valid], pt[valid], phi[valid]
+                )
             else:
                 sf[valid] = corr.evaluate(era, variation_map[variation], wp, eta[valid], pt[valid])
 
         return ak.unflatten(sf, counts)
 
     return {"nom": evaluate_sf("nom"), "up": evaluate_sf("up"), "down": evaluate_sf("down")}
+
 
 def get_electron_trigger_sfs(electrons, year, path_name="HLT_SF_Ele30_TightID"):
 
@@ -733,10 +742,13 @@ def get_electron_trigger_sfs(electrons, year, path_name="HLT_SF_Ele30_TightID"):
         sf = np.ones_like(pt, dtype=float)
         valid = pt >= 25
         if np.any(valid):
-            sf[valid] = corr.evaluate(era, variation_map[variation], path_name, eta[valid], pt[valid])
+            sf[valid] = corr.evaluate(
+                era, variation_map[variation], path_name, eta[valid], pt[valid]
+            )
         return ak.unflatten(sf, counts)
 
     return {"nom": evaluate_sf("nom"), "up": evaluate_sf("up"), "down": evaluate_sf("down")}
+
 
 def get_btag_sfs(jets, year: str):
     """ParticleNet AK4 b-tagging shape SFs."""
@@ -760,7 +772,28 @@ def get_btag_sfs(jets, year: str):
 
     if len(flat_jets) == 0:
         ones = ak.ones_like(jets.pt)
-        return {key: ones for key in ["nom", "hf_up", "hf_down", "lf_up", "lf_down", "hfstats1_up", "hfstats1_down", "hfstats2_up", "hfstats2_down", "lfstats1_up", "lfstats1_down", "lfstats2_up", "lfstats2_down", "cferr1_up", "cferr1_down", "cferr2_up", "cferr2_down"]}
+        return {
+            key: ones
+            for key in [
+                "nom",
+                "hf_up",
+                "hf_down",
+                "lf_up",
+                "lf_down",
+                "hfstats1_up",
+                "hfstats1_down",
+                "hfstats2_up",
+                "hfstats2_down",
+                "lfstats1_up",
+                "lfstats1_down",
+                "lfstats2_up",
+                "lfstats2_down",
+                "cferr1_up",
+                "cferr1_down",
+                "cferr2_up",
+                "cferr2_down",
+            ]
+        }
 
     pt = ak.to_numpy(flat_jets.pt)
     eta = np.abs(ak.to_numpy(flat_jets.eta))
@@ -778,17 +811,22 @@ def get_btag_sfs(jets, year: str):
         mask = valid & np.isin(flavor, [0, 5])
         for direction in ["up", "down"]:
             sf = sf_nom.copy()
-            sf[mask] = corr.evaluate(f"{direction}_{source}", flavor[mask], eta[mask], pt[mask], score[mask])
+            sf[mask] = corr.evaluate(
+                f"{direction}_{source}", flavor[mask], eta[mask], pt[mask], score[mask]
+            )
             sfs[f"{source}_{direction}"] = ak.unflatten(sf, counts)
 
     for source in ["cferr1", "cferr2"]:
         mask = valid & (flavor == 4)
         for direction in ["up", "down"]:
             sf = sf_nom.copy()
-            sf[mask] = corr.evaluate(f"{direction}_{source}", flavor[mask], eta[mask], pt[mask], score[mask])
+            sf[mask] = corr.evaluate(
+                f"{direction}_{source}", flavor[mask], eta[mask], pt[mask], score[mask]
+            )
             sfs[f"{source}_{direction}"] = ak.unflatten(sf, counts)
 
     return sfs
+
 
 def get_pog_json(obj: str, year: str) -> str:
     try:
@@ -837,30 +875,31 @@ def add_pileup_weight(weights: Weights, year: str, nPU: np.ndarray, dataset: str
         weights.add("pileup", sf)
 
     else:
-        
+
         if year == "2024":
-            import json
-            
+
             # Read directly from the Golden JSON file
-            golden_json_path = "/afs/cern.ch/user/j/jinwa/Cert_Collisions2024_378981_386951_Golden.json"
-            
+            golden_json_path = (
+                "/afs/cern.ch/user/j/jinwa/Cert_Collisions2024_378981_386951_Golden.json"
+            )
+
             print(f"Loading pileup from Golden JSON: {golden_json_path}")
-            
+
             # For 2024, temporarily use a nominal weight of 1 (if there is no pileup information in the Golden JSON).
             values = {}
             values["nominal"] = np.ones_like(nPU, dtype=float)
             values["up"] = np.ones_like(nPU, dtype=float)
             values["down"] = np.ones_like(nPU, dtype=float)
-            
-            print(f"Using default pileup weights (all 1.0) for 2024")
-            
+
+            print("Using default pileup weights (all 1.0) for 2024")
+
             weights.add("pileup", values["nominal"], values["up"], values["down"])
-        
+
         else:
 
             # https://twiki.cern.ch/twiki/bin/view/CMS/LumiRecommendationsRun3
             values = {}
-            
+
             cset = correctionlib.CorrectionSet.from_file(get_pog_json("pileup", year))
             corr = {
                 "2018": "Collisions18_UltraLegacy_goldenJSON",
@@ -1000,6 +1039,7 @@ JEC_2024_DATA_IOVS = (
 # It is not shared across users, Condor jobs, or Python processes.
 _JER_2024_CORRECTION_CACHE = {}
 
+
 def _get_2024_jer_corrections(fatjets: bool):
     """Load the three official continuous 2024 JER corrections."""
 
@@ -1022,14 +1062,10 @@ def _get_2024_jer_corrections(fatjets: bool):
     available = {correction["name"] for correction in payload["corrections"]}
     missing = set(names.values()) - available
     if missing:
-        raise KeyError(
-            "The 2024 JER payload is missing: " + ", ".join(sorted(missing))
-        )
+        raise KeyError("The 2024 JER payload is missing: " + ", ".join(sorted(missing)))
 
     payload["corrections"] = [
-        correction
-        for correction in payload["corrections"]
-        if correction["name"] in names.values()
+        correction for correction in payload["corrections"] if correction["name"] in names.values()
     ]
     payload.pop("compound_corrections", None)
     payload = _replace_inf(payload)
@@ -1048,8 +1084,7 @@ def _evaluate_jer_correction(correction, *, eta, pt, rho):
         arguments = [values[input_.name] for input_ in correction.inputs]
     except KeyError as exc:
         raise KeyError(
-            f"Unsupported input {exc.args[0]!r} in JER correction "
-            f"{correction.name!r}"
+            f"Unsupported input {exc.args[0]!r} in JER correction " f"{correction.name!r}"
         ) from exc
     return np.asarray(correction.evaluate(*arguments), dtype=np.float64)
 
@@ -1060,40 +1095,30 @@ def _splitmix64(values):
     values = np.asarray(values, dtype=np.uint64)
     with np.errstate(over="ignore"):
         values = values + np.uint64(0x9E3779B97F4A7C15)
-        values = (values ^ (values >> np.uint64(30))) * np.uint64(
-            0xBF58476D1CE4E5B9
-        )
-        values = (values ^ (values >> np.uint64(27))) * np.uint64(
-            0x94D049BB133111EB
-        )
+        values = (values ^ (values >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        values = (values ^ (values >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
     return values ^ (values >> np.uint64(31))
 
 
 def _jer_random_normal(events, jets, seed: int):
     """Return one deterministic Gaussian per jet, stable under chunking."""
 
-    event_index = (
-        events.event if "event" in events.fields else ak.local_index(events, axis=0)
-    )
+    event_index = events.event if "event" in events.fields else ak.local_index(events, axis=0)
     run = events.run if "run" in events.fields else ak.zeros_like(event_index)
     lumi = (
-        events.luminosityBlock
-        if "luminosityBlock" in events.fields
-        else ak.zeros_like(event_index)
+        events.luminosityBlock if "luminosityBlock" in events.fields else ak.zeros_like(event_index)
     )
     jet_index = ak.local_index(jets.pt, axis=1)
 
     def broadcast_flat(values):
-        return ak.to_numpy(
-            ak.flatten(ak.broadcast_arrays(values, jets.pt)[0], axis=1)
-        ).astype(np.uint64, copy=False)
+        return ak.to_numpy(ak.flatten(ak.broadcast_arrays(values, jets.pt)[0], axis=1)).astype(
+            np.uint64, copy=False
+        )
 
     event_flat = broadcast_flat(event_index)
     run_flat = broadcast_flat(run)
     lumi_flat = broadcast_flat(lumi)
-    jet_flat = ak.to_numpy(ak.flatten(jet_index, axis=1)).astype(
-        np.uint64, copy=False
-    )
+    jet_flat = ak.to_numpy(ak.flatten(jet_index, axis=1)).astype(np.uint64, copy=False)
 
     with np.errstate(over="ignore"):
         key = event_flat.copy()
@@ -1103,14 +1128,9 @@ def _jer_random_normal(events, jets, seed: int):
         key ^= np.uint64(seed)
 
     # Box-Muller transformation. The half-bin offset prevents log(0).
-    uniform1 = ((_splitmix64(key) >> np.uint64(11)).astype(np.float64) + 0.5) * (
-        1.0 / 2**53
-    )
+    uniform1 = ((_splitmix64(key) >> np.uint64(11)).astype(np.float64) + 0.5) * (1.0 / 2**53)
     uniform2 = (
-        (_splitmix64(key ^ np.uint64(0xA0761D6478BD642F)) >> np.uint64(11)).astype(
-            np.float64
-        )
-        + 0.5
+        (_splitmix64(key ^ np.uint64(0xA0761D6478BD642F)) >> np.uint64(11)).astype(np.float64) + 0.5
     ) * (1.0 / 2**53)
     return np.sqrt(-2.0 * np.log(uniform1)) * np.cos(2.0 * np.pi * uniform2)
 
@@ -1146,28 +1166,16 @@ def get_2024_jer(
     rho = ak.to_numpy(ak.flatten(jets.event_rho, axis=1)).astype(np.float64)
 
     corrections = _get_2024_jer_corrections(fatjets)
-    resolution = _evaluate_jer_correction(
-        corrections["PtResolution"], eta=eta, pt=pt, rho=rho
-    )
-    sf_nominal = _evaluate_jer_correction(
-        corrections["ScaleFactor"], eta=eta, pt=pt, rho=rho
-    )
+    resolution = _evaluate_jer_correction(corrections["PtResolution"], eta=eta, pt=pt, rho=rho)
+    sf_nominal = _evaluate_jer_correction(corrections["ScaleFactor"], eta=eta, pt=pt, rho=rho)
     sf_uncertainty = np.abs(
-        _evaluate_jer_correction(
-            corrections["SFUncertainty"], eta=eta, pt=pt, rho=rho
-        )
+        _evaluate_jer_correction(corrections["SFUncertainty"], eta=eta, pt=pt, rho=rho)
     )
 
     gen = jets.matched_gen
-    gen_pt = ak.to_numpy(ak.flatten(ak.fill_none(gen.pt, np.nan), axis=1)).astype(
-        np.float64
-    )
-    gen_eta = ak.to_numpy(
-        ak.flatten(ak.fill_none(gen.eta, np.nan), axis=1)
-    ).astype(np.float64)
-    gen_phi = ak.to_numpy(
-        ak.flatten(ak.fill_none(gen.phi, np.nan), axis=1)
-    ).astype(np.float64)
+    gen_pt = ak.to_numpy(ak.flatten(ak.fill_none(gen.pt, np.nan), axis=1)).astype(np.float64)
+    gen_eta = ak.to_numpy(ak.flatten(ak.fill_none(gen.eta, np.nan), axis=1)).astype(np.float64)
+    gen_phi = ak.to_numpy(ak.flatten(ak.fill_none(gen.phi, np.nan), axis=1)).astype(np.float64)
 
     delta_phi = (phi - gen_phi + np.pi) % (2.0 * np.pi) - np.pi
     delta_r = np.hypot(eta - gen_eta, delta_phi)
@@ -1182,15 +1190,11 @@ def get_2024_jer(
 
     # Use independent streams for AK4 and AK8, but exactly the same stream for
     # every variation and re-evaluation of a given collection.
-    random_normal = _jer_random_normal(
-        events, jets, seed + (1_000_003 if fatjets else 0)
-    )
+    random_normal = _jer_random_normal(events, jets, seed + (1_000_003 if fatjets else 0))
 
     def smear_factor(scale_factor):
         matched_factor = 1.0 + (scale_factor - 1.0) * (pt - gen_pt) / safe_pt
-        stochastic_width = resolution * np.sqrt(
-            np.maximum(scale_factor * scale_factor - 1.0, 0.0)
-        )
+        stochastic_width = resolution * np.sqrt(np.maximum(scale_factor * scale_factor - 1.0, 0.0))
         stochastic_factor = 1.0 + random_normal * stochastic_width
         factor = np.where(matched, matched_factor, stochastic_factor)
 
@@ -1232,9 +1236,7 @@ class JECs:
 
         if year in ["2022", "2022EE", "2023", "2023BPix", "2024"]:
             if jec_compiled is None:
-                jec_compiled = (
-                    package_path + "/corrections/jec_compiled_update.pkl.gz"
-                )
+                jec_compiled = package_path + "/corrections/jec_compiled_update.pkl.gz"
         elif year in ["2016", "2016APV", "2017", "2018"]:
             if jec_compiled is None:
                 jec_compiled = package_path + "/corrections/jec_compiled_run2.pkl.gz"
@@ -1277,9 +1279,7 @@ class JECs:
 
         runs = ak.to_numpy(events.run).astype(np.int64, copy=False)
         if len(runs) != len(jets):
-            raise ValueError(
-                "events.run and the jet collection have different event counts"
-            )
+            raise ValueError("events.run and the jet collection have different event counts")
         if len(runs) == 0:
             return jets
 
@@ -1288,8 +1288,7 @@ class JECs:
         if np.any(iov_indices < 0):
             bad_runs = np.unique(runs[iov_indices < 0])
             raise ValueError(
-                "No 2024 data JEC IOV for run(s): "
-                + ", ".join(map(str, bad_runs[:10]))
+                "No 2024 data JEC IOV for run(s): " + ", ".join(map(str, bad_runs[:10]))
             )
 
         factories = self.jet_factory[jet_factory_str]
@@ -1297,9 +1296,7 @@ class JECs:
         used_keys = [JEC_2024_DATA_IOVS[index][1] for index in used_iovs]
         missing = [key for key in used_keys if key not in factories]
         if missing:
-            raise KeyError(
-                "Missing 2024 data JEC factory key(s): " + ", ".join(missing)
-            )
+            raise KeyError("Missing 2024 data JEC factory key(s): " + ", ".join(missing))
 
         import cachetools
 
@@ -1314,9 +1311,7 @@ class JECs:
         for index in used_iovs:
             mask = iov_indices == index
             key = JEC_2024_DATA_IOVS[index][1]
-            corrected_all = factories[key].build(
-                jets, cachetools.Cache(np.inf)
-            )
+            corrected_all = factories[key].build(jets, cachetools.Cache(np.inf))
             corrected_parts.append(corrected_all[mask])
             original_positions.append(np.nonzero(mask)[0])
 
@@ -1346,9 +1341,7 @@ class JECs:
         jets = self._add_jec_variables(jets, rho, isData)
 
         apply_jecs = bool(ak.any(jets.pt)) if (applyData or not isData) else False
-        supported_nano = "v12" in nano_version or (
-            year == "2024" and "v15" in nano_version
-        )
+        supported_nano = "v12" in nano_version or (year == "2024" and "v15" in nano_version)
         if not supported_nano:
             apply_jecs = False
         if not apply_jecs:
@@ -1357,19 +1350,14 @@ class JECs:
         jec_vars = ["pt", "mass"]
         jet_factory_str = "ak8" if fatjets else "ak4"
 
-        if (
-            jet_factory_str not in self.jet_factory
-            or self.jet_factory[jet_factory_str] is None
-        ):
+        if jet_factory_str not in self.jet_factory or self.jet_factory[jet_factory_str] is None:
             print(f"No {jet_factory_str} JEC/JES factory available for {year}")
             return jets, None
 
         import cachetools
 
         if isData and year == "2024":
-            jets_after_jec = self._build_2024_data_jets(
-                events, jets, jet_factory_str
-            )
+            jets_after_jec = self._build_2024_data_jets(events, jets, jet_factory_str)
         else:
             dataset = dataset or ""
             if isData:
@@ -1382,22 +1370,19 @@ class JECs:
                 elif year == "2022EE" and "Run2022G" in dataset:
                     corr_key = "2022EE_runG"
                 elif year == "2023":
-                    corr_key = "2023_runCv4" if "Run2023Cv4" in dataset else "2023_runCv123"
+                    # index names: Run2023C_v4 (Tau) and Run2023C_0v4 / Run2023C_1v4 (other PDs)
+                    is_cv4 = re.search(r"Run2023C_?\d?v4", dataset) is not None
+                    corr_key = "2023_runCv4" if is_cv4 else "2023_runCv123"
                 elif year == "2023BPix":
                     corr_key = "2023BPix_runD"
                 else:
-                    print(
-                        f"Warning: no data JEC factory configured for "
-                        f"{dataset}, {year}"
-                    )
+                    print(f"Warning: no data JEC factory configured for " f"{dataset}, {year}")
                     return jets, None
             else:
                 corr_key = f"{year}mc"
 
             if corr_key not in self.jet_factory[jet_factory_str]:
-                raise KeyError(
-                    f"No {jet_factory_str} JEC/JES factory key {corr_key!r}"
-                )
+                raise KeyError(f"No {jet_factory_str} JEC/JES factory key {corr_key!r}")
             jets_after_jec = self.jet_factory[jet_factory_str][corr_key].build(
                 jets, cachetools.Cache(np.inf)
             )
@@ -1412,9 +1397,7 @@ class JECs:
                     "The 2024 pkl already contains JER; remove its .jr/.jersf "
                     "inputs before enabling correctionlib JER"
                 )
-            jets, jer_shifted_vars = get_2024_jer(
-                events, jets_after_jec, fatjets=fatjets
-            )
+            jets, jer_shifted_vars = get_2024_jer(events, jets_after_jec, fatjets=fatjets)
         else:
             jets = jets_after_jec
 
