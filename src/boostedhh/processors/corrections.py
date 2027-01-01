@@ -16,6 +16,7 @@ import json
 import pathlib
 import pickle
 import random
+import re
 
 import awkward as ak
 import correctionlib
@@ -1369,7 +1370,9 @@ class JECs:
                 elif year == "2022EE" and "Run2022G" in dataset:
                     corr_key = "2022EE_runG"
                 elif year == "2023":
-                    corr_key = "2023_runCv4" if "Run2023Cv4" in dataset else "2023_runCv123"
+                    # index names: Run2023C_v4 (Tau) and Run2023C_0v4 / Run2023C_1v4 (other PDs)
+                    is_cv4 = re.search(r"Run2023C_?\d?v4", dataset) is not None
+                    corr_key = "2023_runCv4" if is_cv4 else "2023_runCv123"
                 elif year == "2023BPix":
                     corr_key = "2023BPix_runD"
                 else:
